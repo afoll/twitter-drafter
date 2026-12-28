@@ -1,0 +1,25 @@
+{
+  "name": "threadline",
+  "description": "A single-file offline editor for standard Twitter/X threads.",
+  "license": "MIT",
+  "repository": "github:afoll/twitter-drafter",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.js",
+    "test:browser": "node test/browser.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.1",
+    "emoji-regex": "^11.0.0",
+    "lucide": "^1.96.0",
+    "preact": "^11.3.0",
+    "twitter-text": "^3.1.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1"
+  }
+}
