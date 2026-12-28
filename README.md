@@ -1,21 +1,24 @@
 # Threadline
 
-Draft Twitter/X threads offline in a single HTML file. Each post has a live counter for the standard 280-character limit. No installation, server, or X sign-in is required.
+**[Open Threadline in your browser](https://afoll.github.io/twitter-drafter/)** — no download or sign-in required.
+
+Draft Twitter/X threads with a live counter for the standard 280-character limit on each post.
 
 ![Threadline with a three-post example, live character counts and a highlighted link](docs/threadline.png)
 
 ## Get started
 
-1. Right-click [Download Threadline](https://github.com/afoll/twitter-drafter/raw/refs/heads/main/index.html) and choose **Save link as**. Keep the filename `index.html`.
-2. Open the file in a recent version of Chrome or Edge. Select **New thread** and type or paste your first post. The three example drafts can be edited or deleted.
-3. Press **Ctrl+Enter** (**Cmd+Enter** on Mac) to add a post below the current one. Use **Split into posts** to break up long text while keeping recognized links and combined characters together. Drag a post number or use the post’s **⋯** menu to reorder.
-4. Copy individual posts into X’s thread composer, or copy the whole thread as text. Attach media and publish in X.
+1. Select **New thread** and type or paste your first post.
+2. Press **Ctrl+Enter** (**Cmd+Enter** on Mac) to add a post below the current one. Use **Split into posts** to break up long text while keeping recognized links and combined characters together. Drag a post number or use the post’s **⋯** menu to reorder.
+3. Copy individual posts into X’s thread composer, or copy the whole thread as text. Attach media and publish in X.
+
+For offline use, right-click [Download Threadline](https://github.com/afoll/twitter-drafter/raw/refs/heads/main/index.html), choose **Save link as**, and open `index.html` in Chrome or Edge.
 
 ## Keep your drafts
 
-Threadline saves drafts in your browser’s local storage. Reopen the same file at the same location in the same browser profile. Moving the file, clearing browser data, or closing a private session can leave drafts unavailable.
+Threadline autosaves drafts in your browser. The GitHub Pages site and the offline file have separate draft libraries. Reopen the same site or file in the same browser profile to keep editing.
 
-Open **Thread options (⋯)** in the toolbar to back up all drafts as JSON. Importing adds copies and keeps your existing drafts. Make a backup before changing browsers or devices. The JSON contains your drafts in plain text.
+To transfer drafts, choose **Thread options (⋯) → Back up all drafts** where you wrote them. Open the other version and choose **Thread options (⋯) → Import drafts** to select the JSON file. Importing adds copies and keeps existing drafts. Keep the backup private because it contains your drafts in plain text.
 
 ## How counting works
 
