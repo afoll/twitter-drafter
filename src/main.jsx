@@ -4,12 +4,16 @@ import {
   CircleAlert, CircleCheck, Copy, CopyPlus, Download, Ellipsis, Eye, FileDown,
   PanelLeft, Pencil, Plus, Trash2, Upload,
 } from 'lucide';
-import { download, draft, importDrafts, label, load, measure, plural, post, splitWithNumbers, STORAGE } from './drafts.js';
-import { Action, Dialog, Guide, Icon, LinkDialog, Popover, Preview, Tool } from './ui.jsx';
+import { download, draft, duplicate, label, load, measure, plural, post, splitWithNumbers, STORAGE } from './drafts.js';
+import { makeBackup, readBackup } from './backup.js';
+import { cleanupFiles, prepareMedia, readBlob, restoreMedia } from './files.js';
+import { checkGroup } from './validate.js';
+import { Action, Dialog, Guide, Icon, LinkDialog, MediaDialog, Popover, Preview, Privacy, Tool } from './ui.jsx';
 import { Sidebar } from './sidebar.jsx';
 import { Post } from './post.jsx';
 import './style.css';
 import './overlays.css';
+import './media.css';
 
 const narrow = matchMedia('(max-width: 820px)');
 const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -23,16 +27,20 @@ function App() {
   const [hidden, setHidden] = useState(narrow.matches);
   const [modal, openModal] = useState(null);
   const [toast, setToast] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const latest = useRef(library);
+  latest.current = library;
   const timer = useRef(), titleRef = useRef(), fileInput = useRef(), drag = useRef(null);
   const { active, drafts, dark } = library;
   const current = drafts.find(d => d.id === active);
   const { posts, numbered } = current;
   const total = posts.length;
   const seen = new Set();
-  const results = posts.map(({ text }, i) => {
-    const result = measure(text, i, numbered ? total : 0);
-    result.duplicate = !result.empty && seen.has(result.output.trim());
-    seen.add(result.output.trim());
+  const results = posts.map(({ text, media }, i) => {
+    const result = measure(text, i, numbered ? total : 0, media);
+    const key = JSON.stringify([result.output.trim(), result.media.map(file => file.id)]);
+    result.duplicate = !result.empty && seen.has(key);
+    seen.add(key);
     return result;
   });
   const words = posts.reduce((n, p) => n + (p.text.match(/\S+/g)?.length || 0), 0);
@@ -44,7 +52,6 @@ function App() {
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-    document.title = nameOf(current) + ' · Threadline';
     if (library.blocked || library === received.current) return;
     try {
       localStorage.setItem(STORAGE, JSON.stringify(library));
@@ -53,6 +60,8 @@ function App() {
   }, [library]);
 
   useEffect(() => {
+    // Sweep files left behind if the tab closed before the Undo window ended.
+    cleanupFiles();
     function resize() {
       setDrawer(narrow.matches);
       setHidden(narrow.matches);
@@ -129,6 +138,7 @@ function App() {
     select(left[0].id, left);
     close();
     notify('Thread deleted', () => setLibrary(library));
+    cleanupFiles();
   }
 
   function add(at) {
@@ -143,6 +153,7 @@ function App() {
     if (!next.length) next.push(post());
     edit({ posts: next });
     notify(total === 1 ? 'Post cleared' : 'Post removed', () => setLibrary(library));
+    if (posts[index].media?.length) cleanupFiles();
   }
 
   function move(from, to) {
@@ -159,13 +170,13 @@ function App() {
       : [text.slice(0, pos).trimEnd(), text.slice(pos).trimStart()];
     if (parts.length === 1) return notify('There’s no safe place to split this post.');
     const next = [...posts];
-    next.splice(index, 1, ...parts.map(post));
+    next.splice(index, 1, { ...posts[index], text: parts[0] }, ...parts.slice(1).map(post));
     edit({ posts: next });
     focusPost(next[index + 1], 0);
     notify('Split into ' + plural(parts.length, 'post'), () => setLibrary(library));
   }
 
-  async function copy(text, whole = false) {
+  async function copy(text, whole = false, hasMedia = false) {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -179,20 +190,82 @@ function App() {
       if (!success) return notify('Clipboard unavailable. Select the post text to copy it.');
     }
     const warning = whole && results.some(r => !r.valid);
-    notify(whole ? (warning ? 'Copied draft with unfinished posts' : 'Thread copied') : 'Post copied');
+    if (hasMedia) notify('Text copied. Attach the media separately on X.');
+    else notify(whole ? (warning ? 'Copied draft with unfinished posts' : 'Thread copied') : 'Post copied');
   }
 
-  const copyAll = () => copy(fullText, true);
+  const copyAll = () => copy(fullText, true, results.some(result => result.media.length));
+
+  // File validation and IndexedDB writes are asynchronous. Apply the result to
+  // the original post even if the user typed, reordered or switched drafts.
+  function editMedia(postId, update) {
+    const state = latest.current;
+    const owner = state.drafts.find(d => d.id === active);
+    if (!owner?.posts.some(p => p.id === postId)) return false;
+    const next = {
+      ...owner, updated: Date.now(),
+      posts: owner.posts.map(p => p.id === postId ? { ...p, media: update(p.media || []) } : p),
+    };
+    setLibrary({ ...state, drafts: [next, ...state.drafts.filter(d => d.id !== active)] });
+    setToast(null);
+    return true;
+  }
+
+  async function attach(item, files) {
+    if (busy) return notify('Please wait for the current files to finish saving.');
+    if (error) return notify('Enable browser storage before adding files.');
+    setBusy(true);
+    try {
+      const media = await prepareMedia(item.media || [], files);
+      if (!editMedia(item.id, existing => {
+        const combined = [...existing, ...media];
+        checkGroup(combined);
+        return combined;
+      })) {
+        notify('The post was removed before the files could be attached.');
+        cleanupFiles();
+      }
+    } catch (err) {
+      cleanupFiles();
+      notify(err.message || 'Unable to attach media.');
+    }
+    finally { setBusy(false); }
+  }
+
+  function removeFile(postId, id) {
+    editMedia(postId, items => items.filter(file => file.id !== id));
+    notify('Attachment removed', () => setLibrary(library));
+    cleanupFiles();
+  }
+
+  function saveAlt(alt) {
+    editMedia(modal.postId, items => items.map(file => file.id === modal.file.id ? { ...file, alt } : file));
+    close();
+  }
+
+  async function backup() {
+    setBusy(true);
+    try {
+      const { filename, blob } = await makeBackup(drafts, readBlob);
+      download(filename, blob);
+    } catch (err) { notify(err.message || 'Unable to back up all drafts.'); }
+    finally { setBusy(false); }
+  }
+
   async function restore(e) {
     const file = e.currentTarget.files[0];
     e.currentTarget.value = '';
     if (!file) return;
+    setBusy(true);
     try {
-      const incoming = importDrafts(await file.text());
+      const { drafts: incoming, files } = await readBackup(file);
+      await restoreMedia(incoming, files);
       setLibrary(latest => ({ ...latest, active: incoming[0].id, drafts: [...incoming, ...latest.drafts] }));
       document.querySelector('main').scrollTop = 0;
       notify('Imported ' + plural(incoming.length, 'draft'));
-    } catch { notify('Choose a valid Threadline JSON backup.'); }
+    } catch (err) {
+      notify(err instanceof SyntaxError ? 'Choose a valid Threadline backup.' : err.message || 'Unable to import drafts.');
+    } finally { setBusy(false); }
   }
 
   const notice = toast && <div class="toast" role="status">
@@ -207,11 +280,11 @@ function App() {
       <header>
         <Tool label={hidden ? 'Show sidebar' : 'Hide sidebar'} icon={PanelLeft} size={20} onClick={() => setHidden(!hidden)}/>
         <span class="rule"/>
-        <span class={'saved ' + (error ? 'danger' : '')}
-          title={error ? 'Export a backup to keep your changes.' : 'Autosaved in this browser on this device'}>
+        <button class={'saved ' + (error ? 'danger' : '')} onClick={() => openModal({ kind: 'privacy' })}
+          title={error ? 'Export a backup to keep your changes.' : 'How Threadline stores your drafts'}>
           <Icon icon={error ? CircleAlert : CircleCheck} size={16} weight={2}/>
-          {error ? 'Unsaved' : 'Saved locally'}
-        </span>
+          {error ? 'Unsaved' : busy ? 'Working…' : 'Saved locally'}
+        </button>
         <div class="spacer"/>
         <button class="btn preview-btn" onClick={() => openModal({ kind: 'preview' })} aria-label="Preview">
           <Icon icon={Eye} size={17}/><span>Preview</span>
@@ -221,18 +294,18 @@ function App() {
         </button>
         <Popover label="Thread options" icon={Ellipsis} size={21}>
           <Action icon={Pencil} onClick={rename}>Rename thread</Action>
-          <Action icon={CopyPlus} onClick={() => create(draft(nameOf(current) + ' (copy)', posts.map(p => p.text), numbered))}>
+          <Action icon={CopyPlus} onClick={() => create(duplicate(current))}>
             Duplicate thread</Action>
           <Action icon={FileDown} onClick={() => download(nameOf(current).replace(/[\\/:*?"<>|]/g, '-') + '.txt', fullText)}>
             Save as text</Action>
           <hr/>
-          <Action icon={Download} onClick={() => download('threadline-backup.json', JSON.stringify({ drafts }, null, 2), 'application/json')}>
+          <Action icon={Download} disabled={busy} onClick={backup}>
             Back up all drafts</Action>
-          <Action icon={Upload} onClick={() => fileInput.current.click()}>Import drafts</Action>
+          <Action icon={Upload} disabled={busy} onClick={() => fileInput.current.click()}>Import drafts</Action>
           <hr/>
           <Action icon={Trash2} class="danger" onClick={() => openModal({ kind: 'delete' })}>Delete thread</Action>
         </Popover>
-        <input hidden type="file" ref={fileInput} accept=".json,application/json" onChange={restore}/>
+        <input hidden type="file" ref={fileInput} accept=".threadline,.json,application/json,application/octet-stream" onChange={restore}/>
       </header>
       {error && <div role="alert" class="unsaved">Local storage unavailable. Back up all drafts from the thread options menu before leaving.</div>}
       <main>
@@ -258,7 +331,7 @@ function App() {
           </div>
           <section aria-label="Thread editor" class="thread">
             {posts.map((item, index) => <Post key={item.id}
-              {...{ item, index, total, move, copy, notify, openModal, drag }}
+              {...{ item, index, total, move, copy, notify, openModal, drag, busy, attach, removeFile }}
               result={results[index]} duplicate={results[index].duplicate}
               updateText={text => edit({ posts: posts.map(p => p.id === item.id ? { ...p, text } : p) })}
               add={() => add(index + 1)} remove={() => remove(index)} split={pos => split(index, pos)}/>)}
@@ -271,6 +344,8 @@ function App() {
       </main>
     </div>
     {modal?.kind === 'guide' && <Guide close={close}/>}
+    {modal?.kind === 'privacy' && <Privacy close={close}/>}
+    {modal?.kind === 'media' && <MediaDialog close={close} file={modal.file} save={saveAlt}/>}
     {modal?.kind === 'link' && <LinkDialog close={close} initial={modal.initial} insert={modal.insert}/>}
     {modal?.kind === 'preview' && <Preview {...{ close, results, copy, copyAll, notice }}/>}
     {modal?.kind === 'delete' && <Dialog title="Delete thread?" close={close}>

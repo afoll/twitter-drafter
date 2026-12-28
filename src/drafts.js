@@ -8,6 +8,12 @@ export const draft = (title = '', texts = [''], numbered = false) => ({
   id: newId(), title, posts: texts.map(post), numbered, updated: Date.now(),
 });
 
+export function duplicate(item) {
+  const copy = draft((item.title.trim() || 'Untitled thread') + ' (copy)', [], item.numbered);
+  copy.posts = item.posts.map(p => ({ ...p, id: newId() }));
+  return copy;
+}
+
 function samples() {
   const kyoto = draft('48 hours in Kyoto', [
     'Two days in Kyoto, 41,000 steps, and the best bowl of ramen I’ve ever had. Here’s what I’d do all over again. 🧵',
@@ -77,10 +83,13 @@ function suffix(i, total) {
   return '\n\n' + (i + 1) + '/' + total;
 }
 
-export function measure(text, number, total) {
-  const addition = total && text.trim() ? suffix(number, total) : '';
+export function measure(text, number, total, media = []) {
+  const addition = total && (text.trim() || media.length)
+    ? (text.trim() ? suffix(number, total) : suffix(number, total).trim()) : '';
   const output = text + addition;
-  return { ...analyze(output), output, addition };
+  const result = analyze(output);
+  if (media.length && result.empty && !result.invalid && !result.over) result.valid = true;
+  return { ...result, output, addition, media };
 }
 
 export function splitWithNumbers(text, total, numbered) {
@@ -97,7 +106,7 @@ export function splitWithNumbers(text, total, numbered) {
 
 export function download(filename, value, type = 'text/plain') {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([value], { type: type + ';charset=utf-8' }));
+  a.href = URL.createObjectURL(value instanceof Blob ? value : new Blob([value], { type: type + ';charset=utf-8' }));
   a.download = filename;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);

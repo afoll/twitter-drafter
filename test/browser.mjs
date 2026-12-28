@@ -103,7 +103,7 @@ try {
   await threadOptions('Delete thread');
   await button('Delete thread', modal).click();
   assert.equal(await title.inputValue(), 'A saved thread');
-  await page.locator('input[type=file]').setInputFiles({ name: 'drafts.json', mimeType: 'application/json', buffer: backup });
+  await page.locator('header input[type=file]').setInputFiles({ name: 'drafts.json', mimeType: 'application/json', buffer: backup });
   await page.waitForFunction(n => document.querySelectorAll('nav .draft').length === n, originalCount * 2);
   await click('Dark mode');
   await page.reload();

@@ -1,7 +1,10 @@
 import { createElement } from 'preact';
 import { useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { Copy, ExternalLink, X } from 'lucide';
+import { Copy, Download, ExternalLink, X } from 'lucide';
 import { analyze, LIMIT } from './count.js';
+import { download } from './drafts.js';
+import { readBlob } from './files.js';
+import { Gallery, Media } from './media.jsx';
 
 export function Icon({ icon, size = 18, weight = 1.8, className }) {
   return <svg class={className} width={size} height={size} viewBox="0 0 24 24" fill="none"
@@ -118,6 +121,7 @@ export function Guide({ close }) {
   return <Dialog title="How X counts characters" close={close}>
     <p>Each post on a standard X account has a limit of <strong>280 weighted characters</strong>.</p>
     <dl class="guide">
+      <dt>0</dt><dd>Photos, GIFs and videos attached to a post. Alt text is separate too.</dd>
       <dt>23</dt><dd>Each recognized link, even a short one. Look for purple text in the editor.</dd>
       <dt>2</dt><dd>A whole emoji, including skin tones and family sequences. Most Chinese, Japanese and Korean characters also count as two.</dd>
       <dt>1</dt><dd>Most Latin letters, punctuation, spaces and line breaks. Accents are normalized before counting.</dd>
@@ -126,6 +130,57 @@ export function Guide({ close }) {
     <p>X makes the final call on link detection, safety and whether a post is accepted.</p>
     <a class="guide-link" href="https://docs.x.com/fundamentals/counting-characters" target="_blank" rel="noopener noreferrer">
       View X’s counting rules <Icon icon={ExternalLink} size={15}/></a>
+  </Dialog>;
+}
+
+export function Privacy({ close }) {
+  return <Dialog title="Where your drafts are saved" close={close}>
+    <p>Threadline saves text and media in this browser profile on this device. The app doesn’t upload drafts to GitHub, X or a shared database.</p>
+    <p>The three starter threads are examples everyone gets. Other visitors can’t browse your drafts.</p>
+    <p>Anyone using this browser profile can open your library. Drafts and backups have no password or encryption from Threadline.</p>
+    {location.protocol === 'https:' && <p>Other pages running on <strong>{location.host}</strong> in this profile share the same browser storage.</p>}
+    <p>Clearing site data can erase your drafts. Use <strong>Thread options (⋯) → Back up all drafts</strong> to keep a private copy, including attachments.</p>
+  </Dialog>;
+}
+
+export function MediaDialog({ close, file, save }) {
+  const [alt, setAlt] = useState(file.alt);
+  const [message, setMessage] = useState('');
+  const video = file.type === 'video/mp4';
+  const length = [...alt].length;
+  async function saveFile() {
+    try {
+      const blob = await readBlob(file.id);
+      if (!blob) throw new Error();
+      download(file.name, blob);
+    } catch { setMessage('This attachment is unavailable. Try restoring a backup.'); }
+  }
+  async function copyAlt() {
+    try {
+      await navigator.clipboard.writeText(alt);
+      setMessage('Alt text copied');
+    } catch { setMessage('Select the description and copy it manually.'); }
+  }
+  return <Dialog title={video ? 'Video' : 'Image details'} close={close} wide>
+    <div class="media-full"><Media item={file} controls/></div>
+    <div class="file-info">
+      <span title={file.name}>{file.name}</span>
+      {file.size < 1024 * 1024 ? Math.ceil(file.size / 1024) + ' KB' : (file.size / 1024 / 1024).toFixed(1) + ' MB'}
+    </div>
+    {!video && <>
+      <div class="alt-heading">
+        <label for="image-description">Alt text</label>
+        <Tool icon={Copy} size={15} label="Copy alt text" onClick={copyAlt} disabled={!alt.trim()}/>
+        <span class={length > 1000 ? 'danger' : ''}>{length} / 1,000</span>
+      </div>
+      <textarea rows="3" class="description" id="image-description" placeholder="Describe what’s in the image…"
+        value={alt} onInput={e => { setAlt(e.currentTarget.value); setMessage(''); }}/>
+    </>}
+    {message && <p role="status">{message}</p>}
+    <div class="dialog-actions">
+      <button class="btn" onClick={saveFile}><Icon icon={Download} size={16}/>Download original</button>
+      <button class="btn primary" disabled={length > 1000} onClick={() => video ? close() : save(alt)}>{video ? 'Done' : 'Save'}</button>
+    </div>
   </Dialog>;
 }
 
@@ -153,15 +208,18 @@ export function Preview({ close, results, copy, copyAll, notice }) {
         <div class="avatar">Y</div>
         <div class="preview-body">
           <strong>You</strong> <span class="handle">@you</span>
-          <div class="preview-text" dir="auto">{result.empty ? <i>Empty post</i>
-            : <MarkedText text={result.output} urls={result.urls}/>}</div>
+          {(!result.empty || !result.media.length) &&
+            <div class="preview-text" dir="auto">{result.empty ? <i>Empty post</i>
+              : <MarkedText text={result.output} urls={result.urls}/>}</div>}
+          <Gallery items={result.media}/>
           {!result.valid && <small class="danger">{result.invalid ? 'Invalid character' :
             result.empty ? 'Add some text' : result.over + ' over the limit'}</small>}
         </div>
         <Tool icon={Copy} size={17} label={'Copy post ' + (i + 1)}
-          disabled={result.empty} onClick={() => copy(result.output)}/>
+          disabled={result.empty} onClick={() => copy(result.output, false, !!result.media.length)}/>
       </div>)}
     </div>
+    {results.some(r => r.media.length) && <p>Copying includes text only. Attach your files and add alt text separately on X.</p>}
     <div class="dialog-actions"><button class="btn" onClick={close}>Back to editor</button>
       <button class="btn solid" disabled={results.every(r => r.empty)} onClick={copyAll}>
         <Icon icon={Copy} size={16}/>Copy thread</button></div>
